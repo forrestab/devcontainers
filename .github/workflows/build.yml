@@ -1,0 +1,123 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    # Only rebuild when image inputs change; docs and example configs don't
+    paths:
+      - "base/**"
+      - "podman-nested/**"
+      - "!**/devcontainer.json"
+      - "!**/*.md"
+      - ".github/workflows/build.yml"
+  schedule:
+    # 1st of every month, 06:17 UTC (picks up OS, Node, Codex, Claude Code updates)
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image names
+        id: names
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR requires lowercase
+          echo "base=ghcr.io/$owner/devcontainers/base" >> "$GITHUB_OUTPUT"
+          echo "nested=ghcr.io/$owner/devcontainers/podman-nested" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ---------- base ----------
+      # Build without cache so floating versions (apt, Node patch, Codex,
+      # Claude Code) are actually refreshed, then load it to read versions.
+      - name: Build base
+        uses: docker/build-push-action@v6
+        with:
+          context: base
+          pull: true
+          no-cache: true
+          load: true
+          tags: local/base:ci
+
+      - name: Read base versions
+        id: base_versions
+        run: |
+          run() { docker run --rm local/base:ci bash -c "$1" | head -1; }
+          echo "node=$(run 'node --version')" >> "$GITHUB_OUTPUT"
+          echo "codex=$(run 'codex --version')" >> "$GITHUB_OUTPUT"
+          echo "claude=$(run 'claude --version')" >> "$GITHUB_OUTPUT"
+
+      # Same build again: every layer is cached from the step above; this only
+      # adds tags + labels and pushes.
+      - name: Push base
+        uses: docker/build-push-action@v6
+        with:
+          context: base
+          push: true
+          tags: |
+            ${{ steps.names.outputs.base }}:latest
+            ${{ steps.names.outputs.base }}:${{ steps.names.outputs.date }}
+            ${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            dev.versions.node=${{ steps.base_versions.outputs.node }}
+            dev.versions.codex=${{ steps.base_versions.outputs.codex }}
+            dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
+
+      # ---------- podman-nested (always rebuilt on top of the base just pushed) ----------
+      - name: Build podman-nested
+        uses: docker/build-push-action@v6
+        with:
+          context: podman-nested
+          build-args: BASE_IMAGE=${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
+          no-cache: true
+          load: true
+          tags: local/podman-nested:ci
+
+      - name: Read podman-nested versions
+        id: nested_versions
+        run: |
+          run() { docker run --rm local/podman-nested:ci bash -c "$1" | head -1; }
+          echo "podman=$(run 'podman --version')" >> "$GITHUB_OUTPUT"
+          echo "compose=$(run 'docker-compose version --short')" >> "$GITHUB_OUTPUT"
+
+      - name: Push podman-nested
+        uses: docker/build-push-action@v6
+        with:
+          context: podman-nested
+          build-args: BASE_IMAGE=${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
+          push: true
+          tags: |
+            ${{ steps.names.outputs.nested }}:latest
+            ${{ steps.names.outputs.nested }}:${{ steps.names.outputs.date }}
+            ${{ steps.names.outputs.nested }}:${{ steps.names.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            dev.versions.node=${{ steps.base_versions.outputs.node }}
+            dev.versions.codex=${{ steps.base_versions.outputs.codex }}
+            dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
+            dev.versions.podman=${{ steps.nested_versions.outputs.podman }}
+            dev.versions.compose=${{ steps.nested_versions.outputs.compose }}

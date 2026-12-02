@@ -1,0 +1,42 @@
+// Example config: copy to <your-project>/.devcontainer/devcontainer.json
+// Written for rootless Podman on the host. See the README for Docker.
+{
+  "name": "dev-podman-nested",
+  "image": "ghcr.io/<owner>/devcontainers/podman-nested:latest",
+
+  "runArgs": [
+    // Map your host user to the same UID inside the container (assumes host UID 1000)
+    "--userns=keep-id",
+    // fuse-overlayfs storage for nested containers
+    "--device=/dev/fuse",
+    // pasta (passt) networking for nested containers
+    "--device=/dev/net/tun",
+    // Only matters on SELinux hosts (Fedora, RHEL); harmless elsewhere
+    "--security-opt=label=disable"
+  ],
+  "containerUser": "vscode",
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": false,
+
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude ${localEnv:HOME}/.codex",
+  // Podman API socket for docker-compose / Docker SDKs ($DOCKER_HOST is preset)
+  "postStartCommand": "start-podman-socket",
+
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
+
+  "containerEnv": {
+    "HOME": "/home/vscode",
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "CODEX_HOME": "/home/vscode/.codex"
+  },
+  "mounts": [
+    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
+    "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind",
+    // Nested images/containers, one volume per project, survive rebuilds
+    "source=podman-${devcontainerId},target=/home/vscode/.local/share/containers,type=volume"
+  ],
+  "customizations": {
+    "vscode": { "extensions": ["anthropic.claude-code"] }
+  }
+}
