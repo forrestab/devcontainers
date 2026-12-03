@@ -18,5 +18,6 @@ for _ in $(seq 50); do
   [ -S "$sock" ] && exit 0
   sleep 0.1
 done
-echo "podman socket did not appear; see $XDG_RUNTIME_DIR/podman-service.log" >&2
+echo "podman socket did not appear. Service log ($XDG_RUNTIME_DIR/podman-service.log):" >&2
+cat "$XDG_RUNTIME_DIR/podman-service.log" >&2
 exit 1

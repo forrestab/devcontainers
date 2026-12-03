@@ -21,7 +21,11 @@ RUN apt-get update \
  # Subordinate IDs must fit inside the 65536 IDs the outer --userns=keep-id
  # maps into this container (vscode itself is 1000). Overwrites useradd's default
  # 100000:65536 range, which lies outside that mapping.
- && printf 'vscode:1:999\nvscode:1001:64535\n' | tee /etc/subuid > /etc/subgid
+ && printf 'vscode:1:999\nvscode:1001:64535\n' | tee /etc/subuid > /etc/subgid \
+ # Ubuntu grants newuidmap/newgidmap privileges via file capabilities, which are
+ # tied to the user namespace the image was built in and ignored when it runs in
+ # another one (e.g. rootless build, then --userns=keep-id). setuid works anywhere.
+ && chmod u+s /usr/bin/newuidmap /usr/bin/newgidmap
 
 COPY start-podman-socket.sh /usr/local/bin/start-podman-socket
 RUN chmod 755 /usr/local/bin/start-podman-socket

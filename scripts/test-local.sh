@@ -25,10 +25,15 @@ echo "--- versions"
 node --version; codex --version; claude --version; gh --version | head -1
 podman --version; docker-compose version --short
 
-echo "--- socket";       start-podman-socket && echo "ok: $DOCKER_HOST"
+echo "--- id mapping"
+ls -l /usr/bin/newuidmap /usr/bin/newgidmap
+cat /proc/self/uid_map
+
+# Each check is its own command so set -e stops at the first failure
+echo "--- socket";       start-podman-socket; echo "ok: $DOCKER_HOST"
 echo "--- nested podman"; podman run --rm docker.io/library/alpine echo ok
 echo "--- docker shim";   docker run --rm docker.io/library/alpine echo ok
-echo "--- network";       podman run --rm docker.io/library/alpine wget -qO- https://example.com >/dev/null && echo ok
+echo "--- network";       podman run --rm docker.io/library/alpine wget -qO- https://example.com >/dev/null; echo ok
 echo "--- compose"
 cat > /tmp/compose.yml <<EOF
 services:
