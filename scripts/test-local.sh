@@ -27,6 +27,7 @@ podman --version; docker-compose version --short
 
 echo "--- id mapping"
 ls -l /usr/bin/newuidmap /usr/bin/newgidmap
+getcap /usr/bin/newuidmap /usr/bin/newgidmap
 cat /proc/self/uid_map
 
 # Each check is its own command so set -e stops at the first failure

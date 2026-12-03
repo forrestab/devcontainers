@@ -12,7 +12,7 @@ USER root
 RUN apt-get update \
  && apt-get install -y \
       podman podman-docker docker-compose-v2 \
-      fuse-overlayfs uidmap passt \
+      fuse-overlayfs uidmap passt libcap2-bin \
  && rm -rf /var/lib/apt/lists/* \
  # Expose compose as a standalone `docker-compose` command too
  && ln -s /usr/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose \
@@ -22,10 +22,13 @@ RUN apt-get update \
  # maps into this container (vscode itself is 1000). Overwrites useradd's default
  # 100000:65536 range, which lies outside that mapping.
  && printf 'vscode:1:999\nvscode:1001:64535\n' | tee /etc/subuid > /etc/subgid \
- # Ubuntu grants newuidmap/newgidmap privileges via file capabilities, which are
- # tied to the user namespace the image was built in and ignored when it runs in
- # another one (e.g. rootless build, then --userns=keep-id). setuid works anywhere.
- && chmod u+s /usr/bin/newuidmap /usr/bin/newgidmap
+ # newuidmap/newgidmap must use file capabilities, not setuid root. Writing a
+ # nested namespace's ID map needs CAP_SETUID here *and* admin rights over the
+ # new namespace, which only its owner (vscode) gets without CAP_SYS_ADMIN.
+ # Setuid makes the helper root, so it's no longer the owner and gets EPERM.
+ && chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap \
+ && setcap cap_setuid=ep /usr/bin/newuidmap \
+ && setcap cap_setgid=ep /usr/bin/newgidmap
 
 COPY start-podman-socket.sh /usr/local/bin/start-podman-socket
 RUN chmod 755 /usr/local/bin/start-podman-socket
