@@ -9,8 +9,8 @@ the host. Nothing here mounts the host's container socket.
 
 | Image | What's in it |
 |---|---|
-| `ghcr.io/<owner>/devcontainers/base` | Ubuntu 26.04 devcontainer base, Node 24, Codex, Claude Code, `gh` |
-| `ghcr.io/<owner>/devcontainers/podman-nested` | `base` + rootless Podman, `docker` (→ podman), `docker-compose` |
+| `ghcr.io/forrestab/devcontainers/base` | Ubuntu 26.04 devcontainer base, Node 24, Codex, Claude Code, `gh` |
+| `ghcr.io/forrestab/devcontainers/podman-nested` | `base` + rootless Podman, `docker` (→ podman), `docker-compose` |
 
 ## Using an image
 
@@ -38,7 +38,7 @@ Images rebuild on changes to `main` and on the 1st of each month. Versions float
 contains in its labels:
 
 ```sh
-podman inspect ghcr.io/<owner>/devcontainers/base:latest \
+podman inspect ghcr.io/forrestab/devcontainers/base:latest \
   --format '{{ range $k, $v := .Labels }}{{ $k }}={{ $v }}{{ "\n" }}{{ end }}' | grep dev.versions
 ```
 

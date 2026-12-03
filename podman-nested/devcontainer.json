@@ -2,7 +2,7 @@
 // Written for rootless Podman on the host. See the README for Docker.
 {
   "name": "dev-podman-nested",
-  "image": "ghcr.io/<owner>/devcontainers/podman-nested:latest",
+  "image": "ghcr.io/forrestab/devcontainers/podman-nested:latest",
 
   "runArgs": [
     // Map your host user to the same UID inside the container (assumes host UID 1000)

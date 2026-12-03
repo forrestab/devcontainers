@@ -2,7 +2,7 @@
 // Written for rootless Podman on the host. See the README for Docker.
 {
   "name": "dev-base",
-  "image": "ghcr.io/<owner>/devcontainers/base:latest",
+  "image": "ghcr.io/forrestab/devcontainers/base:latest",
 
   // Map your host user to the same UID inside the container (assumes host UID 1000)
   "runArgs": ["--userns=keep-id"],
