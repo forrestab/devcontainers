@@ -36,3 +36,6 @@ RUN mkdir -p /home/vscode/.local/share/containers
 # The Podman API socket, started by postStartCommand (see start-podman-socket)
 ENV XDG_RUNTIME_DIR=/tmp/xdg-runtime-vscode \
     DOCKER_HOST=unix:///tmp/xdg-runtime-vscode/podman/podman.sock
+# Podman refuses to run if XDG_RUNTIME_DIR is missing, so it must exist before
+# start-podman-socket runs (which recreates it clean on every container start)
+RUN install -d -m 700 "$XDG_RUNTIME_DIR"
