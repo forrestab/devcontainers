@@ -78,6 +78,8 @@ Known limitations:
   without `--privileged`), so they can see the devcontainer's processes.
 - Resource limits (`--memory`, `--cpus`, compose `deploy.resources`) may not apply,
   since there's no cgroup delegation inside the devcontainer.
+- Nested containers share the devcontainer's hostname, so `--hostname` and compose
+  `hostname:` aren't supported. The outer seccomp profile blocks `sethostname`.
 
 ## Not on rootless Podman?
 
