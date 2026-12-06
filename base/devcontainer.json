@@ -1,32 +1,34 @@
 // Example config: copy to <your-project>/.devcontainer/devcontainer.json
-// Written for rootless Podman on the host. See the README for Docker.
+// Needs Docker with the Kata runtime registered as "kata" (see the README).
 {
   "name": "dev-base",
   "image": "ghcr.io/forrestab/devcontainers/base:latest",
 
-  // Map your host user to the same UID inside the container (assumes host UID 1000)
-  "runArgs": ["--userns=keep-id"],
+  // Each devcontainer runs in its own Kata microVM. runArgs don't carry over
+  // from image metadata, so every project config needs this line.
+  "runArgs": ["--runtime=kata"],
   "containerUser": "vscode",
   "remoteUser": "vscode",
-  "updateRemoteUserUID": false,
 
-  // Make sure the agent config dirs exist on the host before mounting them
-  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude ${localEnv:HOME}/.codex",
+  // Bind sources must exist before start, including the single-file CLAUDE.md mount
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude/projects ${localEnv:HOME}/.codex/sessions && touch ${localEnv:HOME}/.claude/CLAUDE.md",
 
   // Same path inside and out, so paths in agent sessions/history line up with the host
   "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
   "workspaceFolder": "${localWorkspaceFolder}",
 
   "containerEnv": {
-    "HOME": "/home/vscode",
     "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
     "CODEX_HOME": "/home/vscode/.codex"
   },
   "mounts": [
-    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
-    "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind"
-  ],
-  "customizations": {
-    "vscode": { "extensions": ["anthropic.claude-code"] }
-  }
+    // Shared across all devcontainers: logins, plugins, settings, skills. Never shared with the host.
+    "source=claude-shared,target=/home/vscode/.claude,type=volume",
+    "source=codex-shared,target=/home/vscode/.codex,type=volume",
+    // Transcripts: read-write to the host for history
+    "source=${localEnv:HOME}/.claude/projects,target=/home/vscode/.claude/projects,type=bind",
+    "source=${localEnv:HOME}/.codex/sessions,target=/home/vscode/.codex/sessions,type=bind",
+    // Curated host instructions, read-only
+    "source=${localEnv:HOME}/.claude/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind,readonly"
+  ]
 }

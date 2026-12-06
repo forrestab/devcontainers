@@ -2,24 +2,30 @@
 // changes can be tried before they're pushed and published.
 {
   "name": "devcontainers (dogfood)",
-  "build": { "dockerfile": "../base/Dockerfile", "context": "../base" },
-  "runArgs": ["--userns=keep-id"],
+  "build": {
+    "dockerfile": "../base/Dockerfile",
+    "context": "../base"
+  },
+  "runArgs": [
+    "--runtime=kata"
+  ],
   "containerUser": "vscode",
   "remoteUser": "vscode",
-  "updateRemoteUserUID": false,
-  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude ${localEnv:HOME}/.codex",
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude/projects ${localEnv:HOME}/.codex/sessions && touch ${localEnv:HOME}/.claude/CLAUDE.md",
   "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
   "workspaceFolder": "${localWorkspaceFolder}",
   "containerEnv": {
-    "HOME": "/home/vscode",
     "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
     "CODEX_HOME": "/home/vscode/.codex"
   },
   "mounts": [
-    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
-    "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind"
-  ],
-  "customizations": {
-    "vscode": { "extensions": ["anthropic.claude-code"] }
-  }
+    // shared across ALL devcontainers: logins, plugins, settings, installed skills. Never shared with the host.
+    "source=claude-shared,target=/home/vscode/.claude,type=volume",
+    "source=codex-shared,target=/home/vscode/.codex,type=volume",
+    // transcripts: read-write to the host for history
+    "source=${localEnv:HOME}/.claude/projects,target=/home/vscode/.claude/projects,type=bind",
+    "source=${localEnv:HOME}/.codex/sessions,target=/home/vscode/.codex/sessions,type=bind",
+    // optional: curated host files, read-only
+    "source=${localEnv:HOME}/.claude/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind,readonly"
+  ]
 }

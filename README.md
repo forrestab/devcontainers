@@ -2,10 +2,11 @@
 
 My personal devcontainer images for running coding agents (Claude Code, Codex)
 inside a container instead of on the host. Public for convenience. Use them if
-they fit, but they're tuned for my setup (rootless Podman on Linux, amd64).
+they fit, but they're tuned for my setup (Docker + Kata Containers on Linux, amd64).
 
-**The point is isolation:** the container is the boundary between the agents and
-the host. Nothing here mounts the host's container socket.
+**The point is isolation:** every devcontainer runs in its own Kata microVM, and
+that VM is the boundary between the agents and the host. Nothing here mounts the
+host's container socket or any other host socket.
 
 | Image | What's in it |
 |---|---|
@@ -20,10 +21,29 @@ Copy the example config into your project:
 - [`podman-nested/devcontainer.json`](podman-nested/devcontainer.json)
 
 to `<your-project>/.devcontainer/devcontainer.json`, then "Reopen in Container".
+The host needs some one-time setup first: see [Host setup](#host-setup).
 
-Both examples bind-mount `~/.claude` and `~/.codex` from the host, so agent
-logins and settings are shared across projects. The workspace is mounted at the
-**same path** as on the host, so agent session history lines up.
+**Keep `"runArgs": ["--runtime=kata"]`.** `runArgs` don't carry over from image
+metadata, so every project's config needs it, or the container quietly runs on
+plain runc and shares the host kernel.
+
+Agent config is split three ways:
+
+| What | Where | Shared with |
+|---|---|---|
+| Logins, settings, plugins, skills | named volumes `claude-shared` / `codex-shared` | every devcontainer, never the host |
+| Transcripts (`~/.claude/projects`, `~/.codex/sessions`) | bind mounts, read-write | the host, for history |
+| `~/.claude/CLAUDE.md` | bind mount, read-only | the host |
+
+Sign in once inside any container and the login carries over to the others.
+The whole host `~/.claude` / `~/.codex` is never mounted: hooks in
+`settings.json` and MCP servers in Codex's `config.toml` are commands, and they
+would end up running on the host. The trade-off of sharing the volumes: an agent
+misbehaving in one container could change hooks or plugins that run in the other
+containers, but never on the host.
+
+The workspace is mounted at the **same path** as on the host, so agent session
+history lines up with host sessions of the same repo.
 
 ### Tags
 
@@ -38,7 +58,7 @@ Images rebuild on changes to `main` and on the 1st of each month. Versions float
 contains in its labels:
 
 ```sh
-podman inspect ghcr.io/forrestab/devcontainers/base:latest \
+docker inspect ghcr.io/forrestab/devcontainers/base:latest \
   --format '{{ range $k, $v := .Labels }}{{ $k }}={{ $v }}{{ "\n" }}{{ end }}' | grep dev.versions
 ```
 
@@ -81,15 +101,58 @@ Known limitations:
 - Nested containers share the devcontainer's hostname, so `--hostname` and compose
   `hostname:` aren't supported. The outer seccomp profile blocks `sethostname`.
 
-## Not on rootless Podman?
+## Host setup
 
-The examples assume **rootless Podman with host UID 1000**:
-`--userns=keep-id` maps your host user onto `vscode` (UID 1000) and
-`updateRemoteUserUID: false` stops the devcontainer CLI from re-mapping it.
+The examples need Docker Engine with [Kata Containers](https://katacontainers.io/)
+(tested with Kata 4.x, runtime-rs, QEMU) and KVM. Follow Kata's install docs for
+your distro, then:
 
-- **Docker:** remove `--userns=keep-id` and `updateRemoteUserUID: false` (let the
-  devcontainer CLI match UIDs instead). `podman-nested` is untested under Docker.
-- **Host UID other than 1000:** use `--userns=keep-id:uid=1000,gid=1000`.
+1. Register Kata as a Docker runtime named `kata` in `/etc/docker/daemon.json`
+   (merge the `runtimes` key into an existing file) and restart Docker:
+
+   ```json
+   { "runtimes": { "kata": { "runtimeType": "io.containerd.kata.v2" } } }
+   ```
+
+   `docker info | grep -i runtime` should then list `kata`.
+
+2. Turn off VS Code's Wayland socket mount in your host `settings.json`:
+
+   ```json
+   "dev.containers.mountWaylandSocket": false
+   ```
+
+   Unix sockets can't cross into the VM, so container start fails without it.
+   It's also a hole in the sandbox: the socket reaches your desktop session.
+
+3. After the first start, check from the host that the container really is in a
+   VM and not privileged:
+
+   ```sh
+   docker inspect -f '{{.HostConfig.Runtime}} {{.HostConfig.Privileged}}' <container>
+   # kata false
+   ```
+
+The devcontainer CLI matches `vscode`'s UID to your host user, so files the
+agents write into the workspace and transcript folders are owned by you.
+
+### Troubleshooting
+
+- **`failed to create shim task … Input/output error (os error 5)`:** a mount the
+  VM can't handle, usually the Wayland socket (step 2). Any other host socket
+  bind mount does the same.
+- **`failed to create shim task … get host path failed … No such file or
+  directory`:** the container is `--privileged`, so Kata is trying to pass host
+  devices into the VM. Remove it, and check that no devcontainer feature sets
+  `"privileged": true`.
+- **Container won't start because a bind source doesn't exist:**
+  `initializeCommand` didn't create it. A missing file (`CLAUDE.md`) needs
+  `touch`, not `mkdir`.
+- **Agent CLIs can't write to `~/.claude` or `~/.codex`:** the shared volume was
+  created root-owned. Back it up, `docker volume rm claude-shared codex-shared`,
+  and restart.
+- **Dev server unreachable:** listen on `0.0.0.0`. `--network host` means the
+  VM's network, not the host's.
 
 ## Developing
 
