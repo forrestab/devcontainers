@@ -11,7 +11,7 @@ on:
       - "!**/*.md"
       - ".github/workflows/build.yml"
   schedule:
-    # 1st of every month, 06:17 UTC (picks up OS, Node, Codex, Claude Code updates)
+    # 1st of every month, 06:17 UTC (picks up OS, Codex, Claude Code updates)
     - cron: "17 6 1 * *"
   workflow_dispatch:
 
@@ -47,8 +47,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # ---------- base ----------
-      # Build without cache so floating versions (apt, Node patch, Codex,
-      # Claude Code) are actually refreshed, then load it to read versions.
+      # Build without cache so floating versions (apt, Codex, Claude Code)
+      # are actually refreshed, then load it to read versions.
       - name: Build base
         uses: docker/build-push-action@v6
         with:
@@ -62,7 +62,6 @@ jobs:
         id: base_versions
         run: |
           run() { docker run --rm local/base:ci bash -c "$1" | head -1; }
-          echo "node=$(run 'node --version')" >> "$GITHUB_OUTPUT"
           echo "codex=$(run 'codex --version')" >> "$GITHUB_OUTPUT"
           echo "claude=$(run 'claude --version')" >> "$GITHUB_OUTPUT"
 
@@ -81,7 +80,6 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
-            dev.versions.node=${{ steps.base_versions.outputs.node }}
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
 
@@ -117,7 +115,6 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
-            dev.versions.node=${{ steps.base_versions.outputs.node }}
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
             dev.versions.docker=${{ steps.dind_versions.outputs.docker }}

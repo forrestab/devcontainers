@@ -10,7 +10,7 @@ host's container socket or any other host socket.
 
 | Image | What's in it |
 |---|---|
-| `ghcr.io/forrestab/devcontainers/base` | Ubuntu 26.04 devcontainer base, Node 24, Codex, Claude Code, `gh` |
+| `ghcr.io/forrestab/devcontainers/base` | Ubuntu 26.04 devcontainer base, Codex, Claude Code, `gh` |
 | `ghcr.io/forrestab/devcontainers/dind` | `base` + Docker Engine (inner daemon), `docker compose`, `docker buildx` |
 
 ## Using an image
@@ -26,6 +26,10 @@ The host needs some one-time setup first: see [Host setup](#host-setup).
 **Keep `"runArgs": ["--runtime=kata"]`.** `runArgs` don't carry over from image
 metadata, so every project's config needs it, or the container quietly runs on
 plain runc and shares the host kernel.
+
+The images don't include Node. A project that needs it adds the
+[Node feature](https://github.com/devcontainers/features/tree/main/src/node)
+to its config: `"features": { "ghcr.io/devcontainers/features/node:1": {} }`.
 
 Agent config is split three ways:
 
@@ -54,7 +58,7 @@ history lines up with host sessions of the same repo.
 | `sha-<short>` | built from that commit. Use this for an exact image. |
 
 Images rebuild on changes to `main` and on the 1st of each month. Versions float
-(Node 24.x, latest Codex/Claude Code, OS updates). Each image records what it
+(latest Codex/Claude Code, OS updates). Each image records what it
 contains in its labels:
 
 ```sh
@@ -64,10 +68,12 @@ docker inspect ghcr.io/forrestab/devcontainers/base:latest \
 
 ### Updating agents without a new image
 
-Both CLIs live in `~/.local` and can update themselves in a running container:
+Both CLIs use their native installers and live in `~/.local`, so they can
+update themselves in a running container:
 
-- Claude Code auto-updates (native installer).
-- Codex: `npm i -g @openai/codex`
+- Claude Code auto-updates.
+- Codex: `curl -fsSL https://chatgpt.com/codex/install.sh | sh`. Installed
+  versions are in `~/.local/share/codex/standalone/releases`.
 
 Updates last until the container is **rebuilt**, which resets to the image's
 versions.
@@ -171,6 +177,11 @@ agents write into the workspace and transcript folders are owned by you.
 - **Agent CLIs can't write to `~/.claude` or `~/.codex`:** the shared volume was
   created root-owned. Back it up, `docker volume rm claude-shared codex-shared`,
   and restart.
+- **`codex: not found`:** `codex-shared` predates the symlink that keeps
+  Codex's binaries out of the volume (`~/.codex/packages` →
+  `~/.local/share/codex`, see `base/Dockerfile`). Add it once:
+  `docker run --rm -v codex-shared:/v ghcr.io/forrestab/devcontainers/base bash -c 'rm -rf /v/packages && ln -s /home/vscode/.local/share/codex /v/packages'`
+  (or `docker volume rm codex-shared` and sign in again).
 - **Dev server unreachable:** listen on `0.0.0.0`. `--network host` means the
   VM's network, not the host's.
 

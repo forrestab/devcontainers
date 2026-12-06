@@ -57,7 +57,7 @@ check_outside() {
 COMMON='
 set -euo pipefail
 echo "--- versions"
-node --version; codex --version; claude --version; gh --version | head -1
+codex --version; claude --version; gh --version | head -1
 echo "--- in a VM";   [ "$(uname -r)" != "$HOST_KERNEL" ]; echo "ok: guest kernel $(uname -r)"
 echo "--- uid";       [ "$(id -u)" = 1000 ]; echo "ok: $(id -un) 1000"
 echo "--- ownership"; [ "$(stat -c %u ~/.claude ~/.codex | sort -u)" = 1000 ]; echo "ok"
