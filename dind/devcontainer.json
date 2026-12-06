@@ -1,0 +1,58 @@
+// Example config: copy to <your-project>/.devcontainer/devcontainer.json
+// Needs Docker with the Kata runtime registered as "kata" (see the README).
+// UNSAFE WITHOUT KATA: these capabilities with seccomp/AppArmor off under plain
+// runc are close to root on the host. Never remove --runtime=kata.
+{
+  "name": "dev-dind",
+  "image": "ghcr.io/forrestab/devcontainers/dind:latest",
+
+  "runArgs": [
+    // Each devcontainer runs in its own Kata microVM. runArgs don't carry over
+    // from image metadata, so every project config needs this line.
+    "--runtime=kata",
+    // NEVER add --privileged: under Kata on Docker it hot-plugs the host's
+    // devices into the VM (docs/adr/0002). Add single capabilities instead,
+    // and only when a specific failure needs one.
+    // Inner dockerd: mounts, cgroups, bridges, iptables
+    "--cap-add=SYS_ADMIN",
+    "--cap-add=NET_ADMIN",
+    // Namespace and mount work for the inner dockerd. Kata already disables
+    // seccomp in the guest; this keeps working if that default changes.
+    "--security-opt=seccomp=unconfined",
+    "--security-opt=apparmor=unconfined",
+    // The guest's own cgroup tree, so start-dockerd can remount it read-write
+    "--cgroupns=private",
+    // Inner images and build cache in guest RAM: overlayfs can't use a
+    // virtiofs volume as its upper layer. Lost when the container stops.
+    "--mount=type=tmpfs,target=/var/lib/docker,tmpfs-size=8g",
+    // Sizes the whole VM: the tmpfs above plus inner containers and builds. Adjust.
+    "--memory=12g"
+  ],
+  "containerUser": "vscode",
+  "remoteUser": "vscode",
+
+  // Bind sources must exist before start, including the single-file CLAUDE.md mount
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude/projects ${localEnv:HOME}/.codex/sessions && touch ${localEnv:HOME}/.claude/CLAUDE.md",
+  // Remounts the guest's cgroups and /proc/sys read-write, sets up cgroup v2
+  // nesting, then starts the inner dockerd
+  "postStartCommand": "sudo start-dockerd",
+
+  // Same path inside and out, so paths in agent sessions/history line up with the host
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
+
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "CODEX_HOME": "/home/vscode/.codex"
+  },
+  "mounts": [
+    // Shared across all devcontainers: logins, plugins, settings, skills. Never shared with the host.
+    "source=claude-shared,target=/home/vscode/.claude,type=volume",
+    "source=codex-shared,target=/home/vscode/.codex,type=volume",
+    // Transcripts: read-write to the host for history
+    "source=${localEnv:HOME}/.claude/projects,target=/home/vscode/.claude/projects,type=bind",
+    "source=${localEnv:HOME}/.codex/sessions,target=/home/vscode/.codex/sessions,type=bind",
+    // Curated host instructions, read-only
+    "source=${localEnv:HOME}/.claude/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind,readonly"
+  ]
+}

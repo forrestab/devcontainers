@@ -6,7 +6,7 @@ on:
     # Only rebuild when image inputs change; docs and example configs don't
     paths:
       - "base/**"
-      - "podman-nested/**"
+      - "dind/**"
       - "!**/devcontainer.json"
       - "!**/*.md"
       - ".github/workflows/build.yml"
@@ -34,7 +34,7 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR requires lowercase
           echo "base=ghcr.io/$owner/devcontainers/base" >> "$GITHUB_OUTPUT"
-          echo "nested=ghcr.io/$owner/devcontainers/podman-nested" >> "$GITHUB_OUTPUT"
+          echo "dind=ghcr.io/$owner/devcontainers/dind" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
           echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
@@ -85,33 +85,34 @@ jobs:
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
 
-      # ---------- podman-nested (always rebuilt on top of the base just pushed) ----------
-      - name: Build podman-nested
+      # ---------- dind (always rebuilt on top of the base just pushed) ----------
+      - name: Build dind
         uses: docker/build-push-action@v6
         with:
-          context: podman-nested
+          context: dind
           build-args: BASE_IMAGE=${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
           no-cache: true
           load: true
-          tags: local/podman-nested:ci
+          tags: local/dind:ci
 
-      - name: Read podman-nested versions
-        id: nested_versions
+      - name: Read dind versions
+        id: dind_versions
         run: |
-          run() { docker run --rm local/podman-nested:ci bash -c "$1" | head -1; }
-          echo "podman=$(run 'podman --version')" >> "$GITHUB_OUTPUT"
-          echo "compose=$(run 'docker-compose version --short')" >> "$GITHUB_OUTPUT"
+          run() { docker run --rm local/dind:ci bash -c "$1" | head -1; }
+          echo "docker=$(run 'docker --version')" >> "$GITHUB_OUTPUT"
+          echo "buildx=$(run 'docker buildx version')" >> "$GITHUB_OUTPUT"
+          echo "compose=$(run 'docker compose version --short')" >> "$GITHUB_OUTPUT"
 
-      - name: Push podman-nested
+      - name: Push dind
         uses: docker/build-push-action@v6
         with:
-          context: podman-nested
+          context: dind
           build-args: BASE_IMAGE=${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
           push: true
           tags: |
-            ${{ steps.names.outputs.nested }}:latest
-            ${{ steps.names.outputs.nested }}:${{ steps.names.outputs.date }}
-            ${{ steps.names.outputs.nested }}:${{ steps.names.outputs.sha }}
+            ${{ steps.names.outputs.dind }}:latest
+            ${{ steps.names.outputs.dind }}:${{ steps.names.outputs.date }}
+            ${{ steps.names.outputs.dind }}:${{ steps.names.outputs.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -119,5 +120,6 @@ jobs:
             dev.versions.node=${{ steps.base_versions.outputs.node }}
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
-            dev.versions.podman=${{ steps.nested_versions.outputs.podman }}
-            dev.versions.compose=${{ steps.nested_versions.outputs.compose }}
+            dev.versions.docker=${{ steps.dind_versions.outputs.docker }}
+            dev.versions.buildx=${{ steps.dind_versions.outputs.buildx }}
+            dev.versions.compose=${{ steps.dind_versions.outputs.compose }}

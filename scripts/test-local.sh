@@ -1,48 +1,108 @@
 #!/usr/bin/env bash
-# Build both images locally with Podman and smoke-test nested Podman,
-# the docker shim, and docker-compose. Run on the HOST (not in a devcontainer).
+# Build both images locally and test them through their *example* configs
+# (base/devcontainer.json, dind/devcontainer.json), so what's tested is exactly
+# what ships: only the image is swapped for the local build.
 #
-# Try fewer flags by overriding RUN_ARGS, e.g.:
-#   RUN_ARGS="--device /dev/fuse --device /dev/net/tun" scripts/test-local.sh
+# Run on the HOST (needs docker with the kata runtime, and the devcontainer
+# CLI: VS Code → "Dev Containers: Install devcontainer CLI").
+#
+#   scripts/test-local.sh          # both
+#   scripts/test-local.sh dind     # just one
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RUN_ARGS=${RUN_ARGS:-"--device /dev/fuse --device /dev/net/tun --security-opt label=disable"}
-vol=devcontainers-test-storage
+for cmd in docker devcontainer lsblk; do
+  command -v "$cmd" >/dev/null || { echo "missing on host: $cmd" >&2; exit 1; }
+done
 
-podman build -t localhost/devcontainers/base:dev base
-podman build -t localhost/devcontainers/podman-nested:dev \
-  --build-arg BASE_IMAGE=localhost/devcontainers/base:dev podman-nested
+[ $# -gt 0 ] || set -- base dind
+targets=("$@")
 
-trap 'podman volume rm -f "$vol" >/dev/null' EXIT
+docker build -t devcontainers-test/base:dev base
+docker build -t devcontainers-test/dind:dev \
+  --build-arg BASE_IMAGE=devcontainers-test/base:dev dind
 
-# shellcheck disable=SC2086
-podman run --rm --userns=keep-id --user vscode $RUN_ARGS \
-  -v "$vol:/home/vscode/.local/share/containers" \
-  localhost/devcontainers/podman-nested:dev bash -c '
+cleanup=()
+trap 'for c in "${cleanup[@]}"; do eval "$c" || true; done' EXIT
+
+# Start a target from its example config with the local image.
+# Sets: ws (workspace folder), cid (container id)
+up() {
+  local name=$1
+  ws=$(mktemp -d "${TMPDIR:-/tmp}/devcontainers-test-$name.XXXXXX")
+  mkdir "$ws/.devcontainer"
+  sed "s#\"image\": \"[^\"]*\"#\"image\": \"devcontainers-test/$name:dev\"#" \
+    "$name/devcontainer.json" > "$ws/.devcontainer/devcontainer.json"
+  grep -q "devcontainers-test/$name:dev" "$ws/.devcontainer/devcontainer.json" \
+    || { echo "could not swap the image in $name/devcontainer.json" >&2; exit 1; }
+
+  echo "=== $name: devcontainer up"
+  cid=$(devcontainer up --workspace-folder "$ws" --remove-existing-container \
+          | tail -1 | sed -n 's/.*"containerId":"\([^"]*\)".*/\1/p')
+  [ -n "$cid" ] || { echo "devcontainer up failed for $name" >&2; exit 1; }
+  cleanup+=("docker rm -f $cid >/dev/null; rm -rf '$ws'")
+}
+
+run_in() { devcontainer exec --workspace-folder "$ws" bash -c "$1"; }
+
+# Outside checks: really in a Kata VM, really not privileged
+check_outside() {
+  local got
+  got=$(docker inspect -f '{{.HostConfig.Runtime}} {{.HostConfig.Privileged}}' "$cid")
+  [ "$got" = "kata false" ] || { echo "FAIL: runtime/privileged is '$got', want 'kata false'" >&2; exit 1; }
+  echo "ok: kata false"
+}
+
+# Checks shared by every image
+COMMON='
 set -euo pipefail
 echo "--- versions"
 node --version; codex --version; claude --version; gh --version | head -1
-podman --version; docker-compose version --short
+echo "--- in a VM";   [ "$(uname -r)" != "$HOST_KERNEL" ]; echo "ok: guest kernel $(uname -r)"
+echo "--- uid";       [ "$(id -u)" = 1000 ]; echo "ok: $(id -un) 1000"
+echo "--- ownership"; [ "$(stat -c %u ~/.claude ~/.codex | sort -u)" = 1000 ]; echo "ok"
+# Host block devices must never reach the guest (they would with --privileged)
+echo "--- no host block devices"
+for d in $HOST_BLOCKDEVS; do
+  if grep -qw "$d" /proc/partitions; then echo "FAIL: host device $d visible in guest" >&2; exit 1; fi
+done
+echo ok
+'
 
-echo "--- id mapping"
-ls -l /usr/bin/newuidmap /usr/bin/newgidmap
-getcap /usr/bin/newuidmap /usr/bin/newgidmap
-cat /proc/self/uid_map
-
-# Each check is its own command so set -e stops at the first failure
-echo "--- socket";       start-podman-socket; echo "ok: $DOCKER_HOST"
-echo "--- nested podman"; podman run --rm docker.io/library/alpine echo ok
-echo "--- docker shim";   docker run --rm docker.io/library/alpine echo ok
-echo "--- network";       podman run --rm docker.io/library/alpine wget -qO- https://example.com >/dev/null; echo ok
+DIND='
+set -euo pipefail
+echo "--- versions"
+docker --version; docker compose version --short; docker buildx version
+echo "--- inner dockerd"; docker info -f "ok: storage driver {{.Driver}}"
+echo "--- nested run";    docker run --rm alpine echo ok
+echo "--- network";       docker run --rm alpine wget -qO- https://example.com >/dev/null; echo ok
+echo "--- hostname";      [ "$(docker run --rm --hostname nested-test alpine hostname)" = nested-test ]; echo ok
+echo "--- own /proc";     [ "$(docker run --rm alpine cat /proc/1/comm)" = cat ]; echo ok
+echo "--- memory limit"
+got=$(docker run --rm --memory=64m alpine cat /sys/fs/cgroup/memory.max)
+if [ "$got" = 67108864 ]; then echo ok; else echo "WARN: memory.max is $got (known limitation if this persists)"; fi
+echo "--- build"
+mkdir -p /tmp/build-test
+printf "FROM alpine\nRUN echo built > /built\n" > /tmp/build-test/Dockerfile
+docker build -q -t build-test /tmp/build-test >/dev/null
+[ "$(docker run --rm build-test cat /built)" = built ]; echo ok
 echo "--- compose"
 cat > /tmp/compose.yml <<EOF
 services:
   hello:
-    image: docker.io/library/alpine
+    image: alpine
     command: echo ok
 EOF
-docker-compose -f /tmp/compose.yml up --abort-on-container-exit
-docker-compose -f /tmp/compose.yml down
-echo "--- all passed"
+docker compose -f /tmp/compose.yml up --abort-on-container-exit
+docker compose -f /tmp/compose.yml down
 '
+
+host_env="HOST_KERNEL=$(uname -r) HOST_BLOCKDEVS='$(lsblk -dno NAME | grep -Ev '^(loop|zram|sr)' | tr '\n' ' ')'"
+
+for t in "${targets[@]}"; do
+  up "$t"
+  check_outside
+  run_in "$host_env; $COMMON"
+  if [ "$t" = dind ]; then run_in "$DIND"; fi
+  echo "=== $t: all passed"
+done

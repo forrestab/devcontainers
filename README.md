@@ -11,14 +11,14 @@ host's container socket or any other host socket.
 | Image | What's in it |
 |---|---|
 | `ghcr.io/forrestab/devcontainers/base` | Ubuntu 26.04 devcontainer base, Node 24, Codex, Claude Code, `gh` |
-| `ghcr.io/forrestab/devcontainers/podman-nested` | `base` + rootless Podman, `docker` (→ podman), `docker-compose` |
+| `ghcr.io/forrestab/devcontainers/dind` | `base` + Docker Engine (inner daemon), `docker compose`, `docker buildx` |
 
 ## Using an image
 
 Copy the example config into your project:
 
 - [`base/devcontainer.json`](base/devcontainer.json)
-- [`podman-nested/devcontainer.json`](podman-nested/devcontainer.json)
+- [`dind/devcontainer.json`](dind/devcontainer.json)
 
 to `<your-project>/.devcontainer/devcontainer.json`, then "Reopen in Container".
 The host needs some one-time setup first: see [Host setup](#host-setup).
@@ -72,34 +72,54 @@ Both CLIs live in `~/.local` and can update themselves in a running container:
 Updates last until the container is **rebuilt**, which resets to the image's
 versions.
 
-## podman-nested
+## dind
 
-Rootless Podman inside the rootless Podman devcontainer, no `--privileged`.
+A Docker daemon inside the devcontainer's Kata VM, **without `--privileged`**.
+`docker`, `docker compose`, `docker buildx`, testcontainers and other Docker SDKs
+talk to that inner daemon. They never reach the host's Docker.
+
+This is not the devcontainers `docker-in-docker` feature. That feature sets
+`"privileged": true`, and under Kata on Docker `--privileged` hot-plugs the
+host's devices into the VM ([ADR 0002](docs/adr/0002-nested-containers-run-unprivileged-dind.md)).
+Don't add it, and don't add `--privileged`.
+
+> [!WARNING]
+> **Unsafe without Kata.** These flags with seccomp and AppArmor off under plain
+> runc are close to root on the host. Never remove `--runtime=kata`.
+
 The example config adds:
 
 | runArg | Why |
 |---|---|
-| `--device=/dev/fuse` | `fuse-overlayfs` storage for nested containers |
-| `--device=/dev/net/tun` | `pasta` networking for nested containers |
-| `--security-opt=label=disable` | SELinux hosts only (Fedora/RHEL); harmless elsewhere |
+| `--cap-add=SYS_ADMIN`, `--cap-add=NET_ADMIN` | mounts, cgroups, bridges and iptables for the inner dockerd |
+| `--security-opt=seccomp=unconfined`, `apparmor=unconfined` | namespace and mount work for the inner dockerd |
+| `--cgroupns=private` | the guest's own cgroup tree, so it can be remounted read-write |
+| `--mount=type=tmpfs,target=/var/lib/docker,tmpfs-size=8g` | inner images and build cache in guest RAM (see below) |
+| `--memory=12g` | sizes the whole VM: the tmpfs plus inner containers and builds. Adjust. |
 
-and:
+and `postStartCommand: sudo start-dockerd`, which remounts the guest's
+`/sys/fs/cgroup` and `/proc/sys` read-write, sets up cgroup v2 nesting, and
+starts dockerd. Its log is at `/var/log/dockerd.log`.
 
-- `postStartCommand: start-podman-socket` starts the Podman API socket inside
-  the container, with `DOCKER_HOST` preset, so `docker-compose`, testcontainers and
-  other Docker SDKs work.
-- A named volume `podman-${devcontainerId}` for nested images, **one per project**.
-  Pulled images survive container rebuilds, and projects can't tamper with each
-  other's images. Remove old ones with `podman volume ls` / `podman volume rm`.
+**Inner images don't persist.** They live on a tmpfs, so they're gone when the
+container stops and they count against the VM's memory. A named volume would
+keep them, but volumes reach the VM over virtiofs, and overlayfs can't use
+virtiofs as its upper layer (`failed to mount … overlay … invalid argument`).
+If you raise `tmpfs-size`, raise `--memory` with it.
 
-Known limitations:
+Everything granted here applies to the guest VM's kernel, cgroups and `/proc`,
+not the host's. Inside the VM, `vscode` has passwordless sudo and is in the
+`docker` group, so an agent is effectively root *in the guest*.
 
-- Nested containers share the devcontainer's `/proc` (a fresh one can't be mounted
-  without `--privileged`), so they can see the devcontainer's processes.
-- Resource limits (`--memory`, `--cpus`, compose `deploy.resources`) may not apply,
-  since there's no cgroup delegation inside the devcontainer.
-- Nested containers share the devcontainer's hostname, so `--hostname` and compose
-  `hostname:` aren't supported. The outer seccomp profile blocks `sethostname`.
+Troubleshooting:
+
+- **`can't create directory '/sys/fs/cgroup/init': Read-only file system`:**
+  missing `--cgroupns=private`, or `start-dockerd` didn't run.
+- **`failed to set IP forwarding`, or `failed to disable IPv6 on container's
+  interface`:** `/proc/sys` wasn't remounted. `start-dockerd` didn't run.
+- If a workload needs more than this, add the specific capability it fails on
+  (or `--security-opt=systempaths=unconfined`), never `--cap-add=ALL` or
+  `--privileged`.
 
 ## Host setup
 
@@ -157,8 +177,13 @@ agents write into the workspace and transcript folders are owned by you.
 ## Developing
 
 - `.devcontainer/` builds `base/` locally, so you can work on this repo in its own image.
-- `scripts/test-local.sh` builds both images with Podman and smoke-tests nested
-  Podman, the docker shim, networking and compose. Run it on the host.
+- `scripts/test-local.sh` builds both images and starts each one through its
+  example `devcontainer.json` (only the image is swapped for the local build), so
+  it tests exactly what ships. It checks `kata false` from outside, that no host
+  block devices reach the guest, and for dind: nested runs, networking,
+  `--hostname`, a private `/proc`, memory limits, builds and compose. Run it on
+  the host; it needs the devcontainer CLI (VS Code → "Dev Containers: Install
+  devcontainer CLI").
 - CI: [`.github/workflows/build.yml`](.github/workflows/build.yml). Docs and
   `devcontainer.json` changes don't trigger builds.
 
