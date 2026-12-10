@@ -18,5 +18,10 @@ the host's Docker; the host's socket is never mounted.
 **nested container**: a container started by the inner dockerd, inside the
 guest VM. Runs on runc within the guest.
 
+**release**: one build of both images, named by its build date (`2026.12.10`,
+then `2026.12.10-2` for a later build that day), which records the agent and
+Docker versions each image contains. Versions float, so a release is a
+snapshot, not a pinned set.
+
 **shared volumes**: `claude-shared` and `codex-shared`, the named volumes every
 devcontainer mounts for agent logins, settings and plugins (ADR 0003).

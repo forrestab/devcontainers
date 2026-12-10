@@ -19,6 +19,7 @@ on:
 permissions: {}
 
 concurrency:
+  # Also serializes release versions: two runs can't pick the same one
   group: build
   cancel-in-progress: false
 
@@ -29,10 +30,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write     # create the release
       packages: write     # push to GHCR
       id-token: write     # sign attestations (Sigstore)
       attestations: write # store attestations
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     defaults:
       run:
         shell: bash
@@ -41,16 +45,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Image names
+      # Release version: build date, then -2, -3... for later builds that day
+      - name: Image names and version
         id: names
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR requires lowercase
+          date="$(date -u +%Y.%m.%d)"
+          existing="$(gh release list --limit 100 --json tagName --jq '.[].tagName')"
+          version="$date" n=1
+          while grep -qxF "v$version" <<<"$existing"; do
+            n=$((n + 1)); version="$date-$n"
+          done
           {
             echo "base=ghcr.io/$owner/devcontainers/base"
             echo "dind=ghcr.io/$owner/devcontainers/dind"
-            echo "date=$(date -u +%Y-%m-%d)"
-            echo "sha=sha-${GITHUB_SHA::7}"
+            echo "version=$version"
           } >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -98,11 +108,11 @@ jobs:
           push: true
           tags: |
             ${{ steps.names.outputs.base }}:latest
-            ${{ steps.names.outputs.base }}:${{ steps.names.outputs.date }}
-            ${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
+            ${{ steps.names.outputs.base }}:${{ steps.names.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.names.outputs.version }}
             org.opencontainers.image.licenses=MIT
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
@@ -148,11 +158,11 @@ jobs:
           push: true
           tags: |
             ${{ steps.names.outputs.dind }}:latest
-            ${{ steps.names.outputs.dind }}:${{ steps.names.outputs.date }}
-            ${{ steps.names.outputs.dind }}:${{ steps.names.outputs.sha }}
+            ${{ steps.names.outputs.dind }}:${{ steps.names.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.names.outputs.version }}
             org.opencontainers.image.licenses=MIT
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
@@ -167,3 +177,55 @@ jobs:
           subject-digest: ${{ steps.push_dind.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+
+      # ---------- release ----------
+      # One release per build: a versions table per image, then the commits
+      # since the previous release (GitHub's generated notes).
+      - name: Create release
+        env:
+          VERSION: ${{ steps.names.outputs.version }}
+          BASE: ${{ steps.names.outputs.base }}
+          DIND: ${{ steps.names.outputs.dind }}
+          BASE_DIGEST: ${{ steps.push_base.outputs.digest }}
+          DIND_DIGEST: ${{ steps.push_dind.outputs.digest }}
+          CODEX: ${{ steps.base_versions.outputs.codex }}
+          CLAUDE: ${{ steps.base_versions.outputs.claude }}
+          DOCKER: ${{ steps.dind_versions.outputs.docker }}
+          BUILDX: ${{ steps.dind_versions.outputs.buildx }}
+          COMPOSE: ${{ steps.dind_versions.outputs.compose }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          cat > "$notes" <<EOF
+          ## base
+
+          \`$BASE:$VERSION\`
+
+          | | |
+          |---|---|
+          | Digest | \`$BASE_DIGEST\` |
+          | Codex | $CODEX |
+          | Claude Code | $CLAUDE |
+
+          ## dind
+
+          \`$DIND:$VERSION\` (built on the base above)
+
+          | | |
+          |---|---|
+          | Digest | \`$DIND_DIGEST\` |
+          | Codex | $CODEX |
+          | Claude Code | $CLAUDE |
+          | Docker | $DOCKER |
+          | buildx | $BUILDX |
+          | compose | $COMPOSE |
+
+          EOF
+          # --latest: GitHub's automatic choice would rank 2026.12.10-2
+          # below 2026.12.10 (it reads -2 as a semver prerelease)
+          gh release create "v$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file "$notes" \
+            --generate-notes \
+            --latest
