@@ -15,9 +15,8 @@ on:
     - cron: "17 6 1 * *"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
+# Nothing by default; the job below grants only what it needs
+permissions: {}
 
 concurrency:
   group: build
@@ -25,50 +24,75 @@ concurrency:
 
 jobs:
   build:
+    # workflow_dispatch can target any branch; only main publishes
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write     # push to GHCR
+      id-token: write     # sign attestations (Sigstore)
+      attestations: write # store attestations
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Image names
         id: names
         run: |
+          set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR requires lowercase
-          echo "base=ghcr.io/$owner/devcontainers/base" >> "$GITHUB_OUTPUT"
-          echo "dind=ghcr.io/$owner/devcontainers/dind" >> "$GITHUB_OUTPUT"
-          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-          echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          {
+            echo "base=ghcr.io/$owner/devcontainers/base"
+            echo "dind=ghcr.io/$owner/devcontainers/dind"
+            echo "date=$(date -u +%Y-%m-%d)"
+            echo "sha=sha-${GITHUB_SHA::7}"
+          } >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Each image is built twice, as in Docker's "test before push" guide:
+      # a no-cache build loaded locally to read versions, then a push build
+      # that reuses every layer from the builder's cache. The pushed layers
+      # are the ones that were inspected; only the push adds provenance, so
+      # the pushed digest differs from the local image ID.
+
       # ---------- base ----------
-      # Build without cache so floating versions (apt, Codex, Claude Code)
-      # are actually refreshed, then load it to read versions.
       - name: Build base
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: base
           pull: true
-          no-cache: true
+          no-cache: true # refresh floating versions (apt, Codex, Claude Code)
           load: true
           tags: local/base:ci
 
       - name: Read base versions
         id: base_versions
         run: |
-          run() { docker run --rm local/base:ci bash -c "$1" | head -1; }
-          echo "codex=$(run 'codex --version')" >> "$GITHUB_OUTPUT"
-          echo "claude=$(run 'claude --version')" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          version() {
+            local out
+            out="$(docker run --rm local/base:ci bash -c "$2" | head -1)"
+            [[ -n "$out" ]] || { echo "::error::empty $1 version"; exit 1; }
+            echo "$1=$out" >> "$GITHUB_OUTPUT"
+          }
+          version codex 'codex --version'
+          version claude 'claude --version'
 
-      # Same build again: every layer is cached from the step above; this only
-      # adds tags + labels and pushes.
       - name: Push base
-        uses: docker/build-push-action@v6
+        id: push_base
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: base
           push: true
@@ -83,12 +107,20 @@ jobs:
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
 
-      # ---------- dind (always rebuilt on top of the base just pushed) ----------
+      - name: Attest base
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.base }}
+          subject-digest: ${{ steps.push_base.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false # only supported for org-owned repos
+
+      # ---------- dind (always rebuilt on the exact base just pushed) ----------
       - name: Build dind
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: dind
-          build-args: BASE_IMAGE=${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
+          build-args: BASE_IMAGE=${{ steps.names.outputs.base }}@${{ steps.push_base.outputs.digest }}
           no-cache: true
           load: true
           tags: local/dind:ci
@@ -96,16 +128,23 @@ jobs:
       - name: Read dind versions
         id: dind_versions
         run: |
-          run() { docker run --rm local/dind:ci bash -c "$1" | head -1; }
-          echo "docker=$(run 'docker --version')" >> "$GITHUB_OUTPUT"
-          echo "buildx=$(run 'docker buildx version')" >> "$GITHUB_OUTPUT"
-          echo "compose=$(run 'docker compose version --short')" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          version() {
+            local out
+            out="$(docker run --rm local/dind:ci bash -c "$2" | head -1)"
+            [[ -n "$out" ]] || { echo "::error::empty $1 version"; exit 1; }
+            echo "$1=$out" >> "$GITHUB_OUTPUT"
+          }
+          version docker 'docker --version'
+          version buildx 'docker buildx version'
+          version compose 'docker compose version --short'
 
       - name: Push dind
-        uses: docker/build-push-action@v6
+        id: push_dind
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: dind
-          build-args: BASE_IMAGE=${{ steps.names.outputs.base }}:${{ steps.names.outputs.sha }}
+          build-args: BASE_IMAGE=${{ steps.names.outputs.base }}@${{ steps.push_base.outputs.digest }}
           push: true
           tags: |
             ${{ steps.names.outputs.dind }}:latest
@@ -120,3 +159,11 @@ jobs:
             dev.versions.docker=${{ steps.dind_versions.outputs.docker }}
             dev.versions.buildx=${{ steps.dind_versions.outputs.buildx }}
             dev.versions.compose=${{ steps.dind_versions.outputs.compose }}
+
+      - name: Attest dind
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.dind }}
+          subject-digest: ${{ steps.push_dind.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
