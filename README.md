@@ -51,8 +51,11 @@ history lines up with host sessions of the same repo.
 
 ### Tags and releases
 
-Images rebuild on changes to `main` and on the 1st of each month. Versions float
-(latest Codex/Claude Code, OS updates), so every build is published as a
+Images rebuild on changes to `main` and on the 1st of each month. Codex,
+Claude Code, `gh` and Docker float to their latest versions on every build.
+The OS comes from Microsoft's devcontainer base image, which is pinned by
+digest: a monthly Dependabot PR moves it, and merging that PR rebuilds the
+images with OS updates. Every build is published as a
 [release](https://github.com/forrestab/devcontainers/releases) named by its
 build date, listing each image's digest and the Codex, Claude Code and Docker
 versions it contains, plus the commits since the previous release.

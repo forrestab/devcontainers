@@ -11,7 +11,8 @@ on:
       - "!**/*.md"
       - ".github/workflows/build.yml"
   schedule:
-    # 1st of every month, 06:17 UTC (picks up OS, Codex, Claude Code updates)
+    # 1st of every month, 06:17 UTC (picks up Codex, Claude Code, gh and Docker
+    # updates; OS updates come from merging the base image Dependabot PR)
     - cron: "17 6 1 * *"
   workflow_dispatch:
 
@@ -98,8 +99,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: base
-          pull: true
-          no-cache: true # refresh floating versions (apt, Codex, Claude Code)
+          no-cache: true # refresh floating versions (gh, Codex, Claude Code)
           load: true
           tags: local/base:ci
 

@@ -13,3 +13,14 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+
+  # Moves the digest-pinned base image when its tag is rebuilt. Merging the PR
+  # is how the images get OS updates (see base/Dockerfile).
+  - package-ecosystem: docker
+    directory: /base
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: fix
