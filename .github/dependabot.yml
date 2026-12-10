@@ -1,0 +1,26 @@
+version: 2
+updates:
+  # Keeps the SHA-pinned actions in workflows current, in one monthly PR
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # Wait a week after a release, so a compromised one is likely caught first
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  # Moves the digest-pinned base image when its tag is rebuilt. Merging the PR
+  # is how the images get OS updates (see base/Dockerfile).
+  - package-ecosystem: docker
+    directory: /base
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: fix

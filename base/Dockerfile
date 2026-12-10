@@ -1,4 +1,7 @@
-FROM mcr.microsoft.com/devcontainers/base:ubuntu26.04
+# Pinned by digest; Dependabot opens a PR when the tag moves, and merging it
+# rebuilds the images. OS updates arrive only that way: nothing here upgrades
+# packages, so leaving those PRs unmerged leaves the OS unpatched.
+FROM mcr.microsoft.com/devcontainers/base:ubuntu26.04@sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742
 
 # GitHub CLI from GitHub's apt repo (Ubuntu's own package lags far behind)
 RUN mkdir -p -m 755 /etc/apt/keyrings \

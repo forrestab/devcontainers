@@ -49,21 +49,37 @@ containers, but never on the host.
 The workspace is mounted at the **same path** as on the host, so agent session
 history lines up with host sessions of the same repo.
 
-### Tags
+### Tags and releases
+
+Images rebuild on changes to `main` and on the 1st of each month. Codex,
+Claude Code, `gh` and Docker float to their latest versions on every build.
+The OS comes from Microsoft's devcontainer base image, which is pinned by
+digest: a monthly Dependabot PR moves it, and merging that PR rebuilds the
+images with OS updates. Every build is published as a
+[release](https://github.com/forrestab/devcontainers/releases) named by its
+build date, listing each image's digest and the Codex, Claude Code and Docker
+versions it contains, plus the commits since the previous release.
 
 | Tag | Meaning |
 |---|---|
 | `latest` | most recent build |
-| `YYYY-MM-DD` | build from that day (if two builds happen that day, the later wins) |
-| `sha-<short>` | built from that commit. Use this for an exact image. |
+| `YYYY.MM.DD` | the build from that day; a later build the same day is `YYYY.MM.DD-2`, and so on. Never overwritten. |
 
-Images rebuild on changes to `main` and on the 1st of each month. Versions float
-(latest Codex/Claude Code, OS updates). Each image records what it
-contains in its labels:
+For an exact image that can't change, pin the digest from the release:
+`ghcr.io/forrestab/devcontainers/base@sha256:…`.
+
+The versions are also in each image's labels:
 
 ```sh
 docker inspect ghcr.io/forrestab/devcontainers/base:latest \
   --format '{{ range $k, $v := .Labels }}{{ $k }}={{ $v }}{{ "\n" }}{{ end }}' | grep dev.versions
+```
+
+Each image has a signed build provenance attestation, which proves it was built
+by this repo's workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/forrestab/devcontainers/base:latest --owner forrestab
 ```
 
 ### Updating agents without a new image

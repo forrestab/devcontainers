@@ -1,4 +1,4 @@
-# CI passes the exact base build (sha tag); locally this defaults to the published image
+# CI passes the exact base build (by digest); locally this defaults to the published image
 ARG BASE_IMAGE=ghcr.io/forrestab/devcontainers/base:latest
 FROM ${BASE_IMAGE}
 
