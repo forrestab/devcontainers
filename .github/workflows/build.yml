@@ -34,9 +34,6 @@ jobs:
       packages: write     # push to GHCR
       id-token: write     # sign attestations (Sigstore)
       attestations: write # store attestations
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     defaults:
       run:
         shell: bash
@@ -45,23 +42,42 @@ jobs:
         with:
           persist-credentials: false
 
-      # Release version: build date, then -2, -3... for later builds that day
-      - name: Image names and version
+      - name: Image names
         id: names
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR requires lowercase
-          date="$(date -u +%Y.%m.%d)"
-          existing="$(gh release list --limit 100 --json tagName --jq '.[].tagName')"
-          version="$date" n=1
-          while grep -qxF "v$version" <<<"$existing"; do
-            n=$((n + 1)); version="$date-$n"
-          done
           {
+            echo "owner=$owner"
             echo "base=ghcr.io/$owner/devcontainers/base"
             echo "dind=ghcr.io/$owner/devcontainers/dind"
-            echo "version=$version"
           } >> "$GITHUB_OUTPUT"
+
+      # Build date, then -2, -3... for later builds that day. Checks the
+      # registry, not releases: a run that failed after pushing base leaves
+      # its tag behind with no release, and that tag must not be reused.
+      - name: Release version
+        id: version
+        env:
+          REPO: ${{ steps.names.outputs.owner }}/devcontainers/base
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS -u "$GITHUB_ACTOR:$REGISTRY_TOKEN" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:$REPO:pull" | jq -r .token)"
+          status="$(curl -sS -o "$RUNNER_TEMP/tags.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" "https://ghcr.io/v2/$REPO/tags/list?n=10000")"
+          case "$status" in
+            200) tags="$(jq -r '.tags[]?' "$RUNNER_TEMP/tags.json")" ;;
+            404) tags="" ;;   # first build: no image yet
+            *) echo "::error::listing $REPO tags failed: HTTP $status"; exit 1 ;;
+          esac
+          date="$(date -u +%Y.%m.%d)"
+          version="$date" n=1
+          while grep -qxF "$version" <<<"$tags"; do
+            n=$((n + 1)); version="$date-$n"
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -91,14 +107,14 @@ jobs:
         id: base_versions
         run: |
           set -euo pipefail
-          version() {
+          read_version() {
             local out
             out="$(docker run --rm local/base:ci bash -c "$2" | head -1)"
             [[ -n "$out" ]] || { echo "::error::empty $1 version"; exit 1; }
             echo "$1=$out" >> "$GITHUB_OUTPUT"
           }
-          version codex 'codex --version'
-          version claude 'claude --version'
+          read_version codex 'codex --version'
+          read_version claude 'claude --version'
 
       - name: Push base
         id: push_base
@@ -108,11 +124,11 @@ jobs:
           push: true
           tags: |
             ${{ steps.names.outputs.base }}:latest
-            ${{ steps.names.outputs.base }}:${{ steps.names.outputs.version }}
+            ${{ steps.names.outputs.base }}:${{ steps.version.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.names.outputs.version }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.licenses=MIT
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
@@ -139,15 +155,15 @@ jobs:
         id: dind_versions
         run: |
           set -euo pipefail
-          version() {
+          read_version() {
             local out
             out="$(docker run --rm local/dind:ci bash -c "$2" | head -1)"
             [[ -n "$out" ]] || { echo "::error::empty $1 version"; exit 1; }
             echo "$1=$out" >> "$GITHUB_OUTPUT"
           }
-          version docker 'docker --version'
-          version buildx 'docker buildx version'
-          version compose 'docker compose version --short'
+          read_version docker 'docker --version'
+          read_version buildx 'docker buildx version'
+          read_version compose 'docker compose version --short'
 
       - name: Push dind
         id: push_dind
@@ -158,11 +174,11 @@ jobs:
           push: true
           tags: |
             ${{ steps.names.outputs.dind }}:latest
-            ${{ steps.names.outputs.dind }}:${{ steps.names.outputs.version }}
+            ${{ steps.names.outputs.dind }}:${{ steps.version.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.names.outputs.version }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.licenses=MIT
             dev.versions.codex=${{ steps.base_versions.outputs.codex }}
             dev.versions.claude-code=${{ steps.base_versions.outputs.claude }}
@@ -183,7 +199,9 @@ jobs:
       # since the previous release (GitHub's generated notes).
       - name: Create release
         env:
-          VERSION: ${{ steps.names.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
           BASE: ${{ steps.names.outputs.base }}
           DIND: ${{ steps.names.outputs.dind }}
           BASE_DIGEST: ${{ steps.push_base.outputs.digest }}
@@ -195,8 +213,7 @@ jobs:
           COMPOSE: ${{ steps.dind_versions.outputs.compose }}
         run: |
           set -euo pipefail
-          notes="$RUNNER_TEMP/notes.md"
-          cat > "$notes" <<EOF
+          notes="$(cat <<EOF
           ## base
 
           \`$BASE:$VERSION\`
@@ -221,11 +238,12 @@ jobs:
           | compose | $COMPOSE |
 
           EOF
+          )"
           # --latest: GitHub's automatic choice would rank 2026.12.10-2
           # below 2026.12.10 (it reads -2 as a semver prerelease)
           gh release create "v$VERSION" \
             --target "$GITHUB_SHA" \
             --title "v$VERSION" \
-            --notes-file "$notes" \
+            --notes "$notes" \
             --generate-notes \
             --latest
