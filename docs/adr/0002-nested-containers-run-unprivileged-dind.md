@@ -28,6 +28,7 @@ minimal, tested set of grants, and **never** `--privileged`:
 | Grant | Failure it fixes |
 |---|---|
 | `--cap-add=SYS_ADMIN`, `--cap-add=NET_ADMIN` | inner dockerd can't mount, manage cgroups, create bridges or set iptables rules |
+| `--cap-add=SYS_PTRACE` (added 2026-12-24) | `docker exec` and healthchecks on a nested container running as non-root: `failed to open /proc/<pid>/ns/ipc: Permission denied`. The kernel requires it to open another user's namespaces, even for root |
 | `--security-opt=seccomp=unconfined`, `apparmor=unconfined` | inner dockerd's namespace and mount work is blocked. Kata already disables guest seccomp; this keeps working if that default changes |
 | `--cgroupns=private` + remount `/sys/fs/cgroup` rw | `can't create directory '/sys/fs/cgroup/init': Read-only file system` (Docker mounts cgroups read-only without `--privileged`) |
 | remount `/proc/sys` rw | `failed to set IP forwarding`, `failed to disable IPv6 on container's interface eth0` (per-interface sysctls a single `--sysctl` can't cover) |

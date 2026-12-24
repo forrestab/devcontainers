@@ -114,6 +114,7 @@ The example config adds:
 | runArg | Why |
 |---|---|
 | `--cap-add=SYS_ADMIN`, `--cap-add=NET_ADMIN` | mounts, cgroups, bridges and iptables for the inner dockerd |
+| `--cap-add=SYS_PTRACE` | `docker exec`, healthchecks and networking for nested containers that run as non-root |
 | `--security-opt=seccomp=unconfined`, `apparmor=unconfined` | namespace and mount work for the inner dockerd |
 | `--cgroupns=private` | the guest's own cgroup tree, so it can be remounted read-write |
 | `--mount=type=tmpfs,target=/var/lib/docker,tmpfs-size=8g` | inner images and build cache in guest RAM (see below) |
@@ -139,6 +140,10 @@ Troubleshooting:
   missing `--cgroupns=private`, or `start-dockerd` didn't run.
 - **`failed to set IP forwarding`, or `failed to disable IPv6 on container's
   interface`:** `/proc/sys` wasn't remounted. `start-dockerd` didn't run.
+- **`failed to open /proc/<pid>/ns/ipc: Permission denied`** from `docker exec`
+  or a healthcheck, or `bind-mount /proc/<pid>/ns/net … permission denied` from
+  `docker run`: missing `--cap-add=SYS_PTRACE`. Configs copied before it was
+  added need the line, then a container rebuild.
 - If a workload needs more than this, add the specific capability it fails on
   (or `--security-opt=systempaths=unconfined`), never `--cap-add=ALL` or
   `--privileged`.
@@ -208,9 +213,9 @@ agents write into the workspace and transcript folders are owned by you.
   example `devcontainer.json` (only the image is swapped for the local build), so
   it tests exactly what ships. It checks `kata false` from outside, that no host
   block devices reach the guest, and for dind: nested runs, networking,
-  `--hostname`, a private `/proc`, memory limits, builds and compose. Run it on
-  the host; it needs the devcontainer CLI (VS Code → "Dev Containers: Install
-  devcontainer CLI").
+  `--hostname`, a private `/proc`, non-root containers, `docker exec`, memory
+  limits, builds, compose and healthchecks. Run it on the host; it needs the
+  devcontainer CLI (VS Code → "Dev Containers: Install devcontainer CLI").
 - CI: [`.github/workflows/build.yml`](.github/workflows/build.yml). Docs and
   `devcontainer.json` changes don't trigger builds.
 
