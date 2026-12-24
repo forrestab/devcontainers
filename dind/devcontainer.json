@@ -16,6 +16,9 @@
     // Inner dockerd: mounts, cgroups, bridges, iptables
     "--cap-add=SYS_ADMIN",
     "--cap-add=NET_ADMIN",
+    // Lets runc and dockerd open /proc/<pid>/ns/* of nested containers running
+    // as non-root: docker exec, healthchecks, bridge networking
+    "--cap-add=SYS_PTRACE",
     // Namespace and mount work for the inner dockerd. Kata already disables
     // seccomp in the guest; this keeps working if that default changes.
     "--security-opt=seccomp=unconfined",

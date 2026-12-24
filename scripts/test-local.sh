@@ -78,6 +78,14 @@ echo "--- nested run";    docker run --rm alpine echo ok
 echo "--- network";       docker run --rm alpine wget -qO- https://example.com >/dev/null; echo ok
 echo "--- hostname";      [ "$(docker run --rm --hostname nested-test alpine hostname)" = nested-test ]; echo ok
 echo "--- own /proc";     [ "$(docker run --rm alpine cat /proc/1/comm)" = cat ]; echo ok
+# Non-root nested containers need SYS_PTRACE (docs/adr/0002); root ones work without it
+echo "--- non-root run";  docker run --rm --user 1000 alpine echo ok
+for u in 0 1000; do
+  echo "--- exec (uid $u)"
+  c=$(docker run -d --user "$u" alpine sleep 300)
+  docker exec "$c" echo ok
+  docker rm -f "$c" >/dev/null
+done
 echo "--- memory limit"
 got=$(docker run --rm --memory=64m alpine cat /sys/fs/cgroup/memory.max)
 if [ "$got" = 67108864 ]; then echo ok; else echo "WARN: memory.max is $got (known limitation if this persists)"; fi
@@ -95,6 +103,21 @@ services:
 EOF
 docker compose -f /tmp/compose.yml up --abort-on-container-exit
 docker compose -f /tmp/compose.yml down
+echo "--- compose healthcheck (non-root)"
+cat > /tmp/compose-health.yml <<EOF
+services:
+  healthy:
+    image: alpine
+    user: "1000"
+    command: sleep 300
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1s
+      retries: 5
+EOF
+docker compose -f /tmp/compose-health.yml up --wait --wait-timeout 60
+docker compose -f /tmp/compose-health.yml down -t 1
+echo ok
 '
 
 host_env="HOST_KERNEL=$(uname -r) HOST_BLOCKDEVS='$(lsblk -dno NAME | grep -Ev '^(loop|zram|sr)' | tr '\n' ' ')'"
